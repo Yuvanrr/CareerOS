@@ -2,7 +2,7 @@
 
 ## Mission
 
-Help software engineers maximize interview opportunities through intelligent job discovery, resume optimization, and AI-assisted application management.
+CareerOS empowers software engineers and students to maximize interview opportunities by intelligently discovering relevant jobs, analyzing compatibility, optimizing application materials, and continuously learning from application outcomes—all while keeping user data private through a local-first AI architecture.
 
 ## Status
 
