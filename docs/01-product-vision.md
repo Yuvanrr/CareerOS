@@ -7,3 +7,7 @@ CareerOS empowers software engineers and students to maximize interview opportun
 ## Status
 
 🚧 Phase 0 - Product Definition
+
+## Vision
+
+CareerOS aims to become a personal AI career platform that helps users make smarter career decisions by combining job discovery, resume intelligence, company analysis, application automation, and continuous learning into a single local-first system.
