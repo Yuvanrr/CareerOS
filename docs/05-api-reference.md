@@ -23,9 +23,11 @@ Interactive docs: `/docs` when the API is running.
 - `POST /jobs/import-url/preview` — fetch a posting and return an AI-assisted draft for review without saving.
 - `POST /jobs/score-all` — rescore all jobs.
 
+Job `status`, `employment_type`, and `experience_level` are validated against the backend enums; enum-like values may use underscores, spaces, or hyphens.
+
 ## Resumes
 
-- `GET /resumes`, `POST /resumes` — list/upload.
+- `GET /resumes`, `POST /resumes` — list/upload. Uploads are limited by `CAREEROS_MAX_UPLOAD_MB`, allow PDF/DOCX/TXT/Markdown, verify PDF/DOCX signatures, and use collision-resistant stored filenames.
 - `GET /resumes/{id}` — detail with versions.
 - `POST /resumes/{id}/versions` — save a new editable version.
 - `POST /resumes/versions/{id}/approve` — approve a draft.
@@ -39,6 +41,8 @@ Interactive docs: `/docs` when the API is running.
 - `GET /applications/kanban`
 - `GET/PATCH /applications/{id}`
 - `POST /applications/{id}/activities|interviews|followups`
+
+Application `status` must be one of `interested`, `shortlisted`, `preparing`, `applied`, `assessment`, `interview`, `offer`, `rejected`, `withdrawn`, or `archived`. Rejected/withdrawn applications cannot be reopened; create a new application instead.
 
 ## Companies
 

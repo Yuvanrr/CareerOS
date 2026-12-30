@@ -27,7 +27,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     let code: string | undefined;
     try {
       const body = await response.json();
-      message = body?.error?.message ?? body?.detail ?? message;
+      const detail = body?.error?.message ?? body?.detail;
+      if (Array.isArray(detail)) {
+        message = detail.map((item) => item?.msg ?? String(item)).join("; ");
+      } else if (typeof detail === "string") {
+        message = detail;
+      }
       code = body?.error?.code;
     } catch {
       // ignore non-json errors

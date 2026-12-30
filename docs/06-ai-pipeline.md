@@ -7,7 +7,8 @@ CareerOS uses local AI for semantic interpretation, extraction, summarization, a
 - `ai.ollama` is the default and primary provider.
 - Provider contracts live in `app/plugins/base.py`; business services call `app/services/ai_service.py` instead of importing Ollama directly.
 - `app/plugins/ai/ollama.py` implements Ollama `/api/version`, `/api/tags`, `/api/show`, `/api/generate`, `/api/embed`, and legacy `/api/embeddings` fallback.
-- AI responses are cached in a bounded in-memory LRU keyed by provider, prompt, system prompt, model, JSON mode, temperature, and prompt version.
+- AI responses are cached in a bounded in-memory LRU keyed by provider, prompt, system prompt, model, JSON mode, temperature, prompt version, and generation settings such as `num_ctx`/`num_predict`.
+- `ai_analyses` stores execution metadata and output length, not full resume/job text, to avoid persisting sensitive content unnecessarily.
 - Structured outputs are parsed tolerantly and validated with Pydantic before use.
 
 ## Configuration

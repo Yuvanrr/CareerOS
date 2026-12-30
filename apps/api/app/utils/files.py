@@ -1,4 +1,5 @@
 import re
+import uuid
 from pathlib import Path
 
 from fastapi import UploadFile
@@ -10,7 +11,7 @@ from app.core.exceptions import ValidationError
 def safe_filename(filename: str | None, fallback: str = "upload") -> str:
     name = Path(filename or fallback).name
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._")
-    return name or fallback
+    return (name[:120] or fallback)
 
 
 def ensure_directory(path: Path) -> Path:
@@ -30,17 +31,42 @@ def validate_upload(file: UploadFile, settings: Settings) -> tuple[str, int]:
     return filename, max_bytes
 
 
+def _signature_matches(file: UploadFile, suffix: str) -> bool:
+    if suffix not in {"pdf", "docx"}:
+        return True
+    stream = getattr(file, "file", None)
+    if stream is None or not hasattr(stream, "seek"):
+        return False
+    try:
+        stream.seek(0)
+        header = stream.read(8)
+        stream.seek(0)
+    except Exception as exc:
+        raise ValidationError("Uploaded file could not be read") from exc
+    if suffix == "pdf":
+        return header.startswith(b"%PDF")
+    if suffix == "docx":
+        return header.startswith(b"PK")
+    return True
+
+
 def save_upload(file: UploadFile, destination_dir: Path, prefix: str, settings: Settings) -> tuple[Path, str, int]:
     filename, max_bytes = validate_upload(file, settings)
+    suffix = Path(filename).suffix.lower().lstrip(".")
+    if not _signature_matches(file, suffix):
+        raise ValidationError("Uploaded file content does not match its extension")
     ensure_directory(destination_dir)
-    safe_name = f"{prefix}_{safe_filename(filename)}"
+    safe_name = f"{prefix}_{uuid.uuid4().hex[:10]}_{safe_filename(filename)}"
     path = destination_dir / safe_name
     size = 0
-    with path.open("wb") as out:
-        while chunk := file.file.read(1024 * 1024):
-            size += len(chunk)
-            if size > max_bytes:
-                path.unlink(missing_ok=True)
-                raise ValidationError("File exceeds maximum upload size")
-            out.write(chunk)
+    try:
+        with path.open("wb") as out:
+            while chunk := file.file.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    raise ValidationError("File exceeds maximum upload size")
+                out.write(chunk)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
     return path, filename, size

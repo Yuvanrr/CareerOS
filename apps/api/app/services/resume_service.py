@@ -16,7 +16,7 @@ from app.repositories import JobRepository, ProfileRepository, ResumeRepository
 from app.schemas.ai import AICompleteRequest
 from app.schemas.resumes import ResumeAnalysisOut, ResumeDetailOut, ResumeOptimizeRequest, ResumeOptimizeResponse, ResumeOut, ResumeTailoringPlan, ResumeVersionCreate, ResumeVersionOut
 from app.services import ai_service, matching_service
-from app.utils import extract_skills, normalize_key, normalize_text, save_upload
+from app.utils import canonical_skill, contains_skill, extract_skills, normalize_key, normalize_text, save_upload
 
 EMAIL_RE = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.IGNORECASE)
 PHONE_RE = re.compile(r"(\+?\d[\d\s().-]{7,}\d)")
@@ -48,31 +48,38 @@ def upload_resume(db: Session, file: UploadFile, title: str | None = None, profi
     settings = get_settings()
     dest = settings.resolved_upload_dir / "resumes"
     path, original_filename, _ = save_upload(file, dest, f"resume_{int(time.time())}", settings)
-    file_type = path.suffix.lower().lstrip(".")
-    text = _processor().extract_text(str(path), file_type)
-    profile = ProfileRepository(db).get_profile() if profile_id is None else db.get(UserProfile, profile_id)
-    resume = Resume(
-        profile_id=profile.id if profile else None,
-        title=normalize_text(title) or original_filename,
-        original_filename=original_filename,
-        file_path=str(path),
-        file_type=file_type,
-        status="active",
-    )
-    db.add(resume)
-    db.flush()
-    version = ResumeVersion(
-        resume_id=resume.id,
-        version_number=1,
-        content=text,
-        format=file_type,
-        status="draft",
-        changes_summary="Imported original document",
-        ai_generated=False,
-        approved=False,
-    )
-    db.add(version)
-    db.commit()
+    try:
+        file_type = path.suffix.lower().lstrip(".")
+        text = _processor().extract_text(str(path), file_type)
+        profile = ProfileRepository(db).get_profile() if profile_id is None else db.get(UserProfile, profile_id)
+        if profile_id is not None and profile is None:
+            raise NotFoundError("Profile not found")
+        resume = Resume(
+            profile_id=profile.id if profile else None,
+            title=normalize_text(title) or original_filename,
+            original_filename=original_filename,
+            file_path=str(path),
+            file_type=file_type,
+            status="active",
+        )
+        db.add(resume)
+        db.flush()
+        version = ResumeVersion(
+            resume_id=resume.id,
+            version_number=1,
+            content=text,
+            format=file_type,
+            status="draft",
+            changes_summary="Imported original document",
+            ai_generated=False,
+            approved=False,
+        )
+        db.add(version)
+        db.commit()
+    except Exception:
+        db.rollback()
+        path.unlink(missing_ok=True)
+        raise
     return _resume_out(ResumeRepository(db).get(resume.id))
 
 
@@ -168,11 +175,17 @@ def analyze_resume(db: Session, resume_id: int, version_id: int | None = None) -
     if not METRIC_RE.search(text):
         issues.append("Few quantified achievements detected")
         recommendations.append("Add measurable outcomes where factual")
+    if not text.strip() or (resume.file_type == "pdf" and len(text.strip()) < 80):
+        issues.append("No meaningful extractable text was found; OCR is not supported for scanned PDFs")
+        recommendations.append("Upload a text-based PDF/DOCX/TXT resume or paste the content manually")
 
-    profile_skills = [normalize_key(skill.name) for skill in (profile.skills if profile else []) if skill.name]
-    profile_skills = [skill for skill in profile_skills if skill]
-    matched_keywords = [skill for skill in profile_skills if skill in lower]
-    missing_keywords = [skill for skill in profile_skills if skill not in lower]
+    profile_skill_names: dict[str, str] = {}
+    for skill in profile.skills if profile else []:
+        if skill.name:
+            profile_skill_names.setdefault(normalize_key(skill.name), skill.name)
+    profile_skills = list(profile_skill_names.values())
+    matched_keywords = [skill for skill in profile_skills if contains_skill(text, skill)]
+    missing_keywords = [skill for skill in profile_skills if not contains_skill(text, skill)]
     keyword_score = (len(matched_keywords) / len(profile_skills)) if profile_skills else 0.5
 
     ats_score = min(100.0, (min(len(text) / 3000, 1.0) * 30) + (section_hits * 10) + (10 if EMAIL_RE.search(text) else 0) + (5 if PHONE_RE.search(text) else 0) + (10 if METRIC_RE.search(text) else 0))
@@ -245,8 +258,8 @@ def _tailoring_evidence(job: Job, profile: UserProfile | None, resume_text: str)
         f"Preferred skills: {', '.join(link.skill_name for link in job.skill_links if link.requirement == 'preferred') or 'Not specified'}",
     ]
     prompt = "\n\n".join([fact_text, "TARGET JOB:\n" + "\n".join(job_lines)])[:28000]
-    allowed_skills = {normalize_key(skill.name) for skill in (profile.skills if profile else []) if skill.name}
-    allowed_skills.update(normalize_key(skill) for skill in extract_skills(fact_text) if skill)
+    allowed_skills = {canonical_skill(skill.name) for skill in (profile.skills if profile else []) if skill.name}
+    allowed_skills.update(canonical_skill(skill) for skill in extract_skills(fact_text) if skill)
     allowed_skills.discard("")
     return prompt, fact_text, allowed_skills
 
@@ -254,21 +267,8 @@ def _tailoring_evidence(job: Job, profile: UserProfile | None, resume_text: str)
 def _draft_is_safe(draft: str, fact_text: str, allowed_skills: set[str]) -> bool:
     if not draft or len(draft) < 80 or len(draft) > 60000:
         return False
-    aliases = {
-        "postgres": "postgresql",
-        "postgresql": "postgres",
-        "nodejs": "node.js",
-        "node.js": "nodejs",
-        "c#": "csharp",
-        "c++": "cpp",
-        ".net": "dotnet",
-    }
-
-    def canonical(skill: str) -> str:
-        return aliases.get(skill, skill)
-
-    draft_skills = {canonical(normalize_key(skill)) for skill in extract_skills(draft) if skill}
-    allowed = {canonical(skill) for skill in allowed_skills if skill}
+    draft_skills = {canonical_skill(skill) for skill in extract_skills(draft) if skill}
+    allowed = {canonical_skill(skill) for skill in allowed_skills if skill}
     if not draft_skills.issubset(allowed):
         return False
     draft_emails = {email.lower() for email in EMAIL_RE.findall(draft)}
@@ -287,25 +287,24 @@ def optimize_resume(db: Session, resume_id: int, payload: ResumeOptimizeRequest)
         raise NotFoundError("Job not found")
     base = _latest_version(resume, payload.base_version_id)
     text = base.content or ""
-    lower = text.lower()
-    required = [normalize_key(link.skill_name) for link in job.skill_links if link.requirement == "required"]
-    preferred = [normalize_key(link.skill_name) for link in job.skill_links if link.requirement == "preferred"]
+    required = [link.skill_name for link in job.skill_links if link.requirement == "required"]
+    preferred = [link.skill_name for link in job.skill_links if link.requirement == "preferred"]
     profile = _profile(db)
-    profile_skill_keys = {normalize_key(skill.name): skill for skill in (profile.skills if profile else [])}
-    matched = [skill for skill in required + preferred if skill in lower]
-    missing_required = [skill for skill in required if skill not in lower]
-    missing_preferred = [skill for skill in preferred if skill not in lower]
+    profile_skill_keys = {canonical_skill(skill.name): skill for skill in (profile.skills if profile else [])}
+    matched = [skill for skill in required + preferred if contains_skill(text, skill)]
+    missing_required = [skill for skill in required if not contains_skill(text, skill)]
+    missing_preferred = [skill for skill in preferred if not contains_skill(text, skill)]
 
     suggestions = []
     missing_information = []
     for skill in missing_required:
-        if skill in profile_skill_keys:
+        if canonical_skill(skill) in profile_skill_keys:
             suggestions.append(f"Required skill '{skill}' exists in your profile; add a factual bullet showing where you used it")
         else:
             missing_information.append(f"Required skill '{skill}' is not evident in your profile or resume")
             suggestions.append(f"Address the '{skill}' gap honestly or de-emphasize unrelated claims")
     for skill in missing_preferred[:5]:
-        if skill in lower:
+        if contains_skill(text, skill):
             continue
         suggestions.append(f"Consider whether '{skill}' can be truthfully highlighted")
     if not EMAIL_RE.search(text):
@@ -313,7 +312,7 @@ def optimize_resume(db: Session, resume_id: int, payload: ResumeOptimizeRequest)
     if not METRIC_RE.search(text):
         suggestions.append("Add factual quantified achievements where available")
 
-    preserved_facts = matched + [normalize_key(exp.title) for exp in (profile.experiences if profile else [])][:5]
+    preserved_facts = matched + [exp.title for exp in (profile.experiences if profile else [])][:5]
     plan = None
     ai_available = False
     ai_changes: list[str] = []
@@ -409,6 +408,7 @@ def export_resume(db: Session, resume_id: int, version_id: int | None, format: s
     out_dir = settings.resolved_upload_dir / "exports"
     out_dir.mkdir(parents=True, exist_ok=True)
     safe_title = re.sub(r"[^A-Za-z0-9_-]+", "_", resume.title)[:60] or f"resume_{resume.id}"
+    lines = version.content.splitlines()
     if format == "txt":
         path = out_dir / f"{safe_title}_v{version.version_number}.txt"
         path.write_text(version.content, encoding="utf-8")
@@ -418,19 +418,57 @@ def export_resume(db: Session, resume_id: int, version_id: int | None, format: s
 
         path = out_dir / f"{safe_title}_v{version.version_number}.docx"
         document = Document()
-        for line in version.content.splitlines():
-            document.add_paragraph(line)
+        for line in lines:
+            stripped = line.strip()
+            if stripped.startswith("# "):
+                document.add_heading(stripped[2:], level=0)
+            elif stripped.startswith("## "):
+                document.add_heading(stripped[3:], level=1)
+            elif stripped.startswith("### "):
+                document.add_heading(stripped[4:], level=2)
+            elif stripped.startswith("- "):
+                document.add_paragraph(stripped[2:], style="List Bullet")
+            elif stripped:
+                document.add_paragraph(stripped)
+            else:
+                document.add_paragraph()
         document.save(str(path))
         return path
     if format == "pdf":
         from fpdf import FPDF
 
+        def latin1(value: str) -> str:
+            return value.encode("latin-1", "replace").decode("latin-1")
+
         path = out_dir / f"{safe_title}_v{version.version_number}.pdf"
         pdf = FPDF()
+        pdf.set_auto_page_break(True, margin=15)
         pdf.add_page()
         pdf.set_font("Helvetica", size=11)
-        for line in version.content.splitlines():
-            pdf.multi_cell(0, 6, line.encode("latin-1", "replace").decode("latin-1"))
+        for raw_line in lines:
+            line = raw_line.strip()
+            if not line:
+                pdf.ln(4)
+                continue
+            if line.startswith("# "):
+                pdf.set_font("Helvetica", "B", 16)
+                pdf.multi_cell(0, 8, latin1(line[2:]))
+                pdf.ln(2)
+            elif line.startswith("## "):
+                pdf.set_font("Helvetica", "B", 13)
+                pdf.multi_cell(0, 7, latin1(line[3:]))
+                pdf.ln(1)
+            elif line.startswith("### "):
+                pdf.set_font("Helvetica", "B", 11)
+                pdf.multi_cell(0, 6, latin1(line[4:]))
+                pdf.ln(1)
+            elif line.startswith("- "):
+                pdf.set_font("Helvetica", "", 11)
+                pdf.multi_cell(0, 6, latin1(f"• {line[2:]}"))
+            else:
+                pdf.set_font("Helvetica", "", 11)
+                pdf.multi_cell(0, 6, latin1(line))
+        pdf.set_font("Helvetica", "", 11)
         pdf.output(str(path))
         return path
     raise ValidationError("Unsupported export format")

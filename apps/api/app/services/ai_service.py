@@ -130,6 +130,12 @@ def complete(db: Session, request: AICompleteRequest, *, analysis_type: str | No
     model = request.model or default_model
     if not model:
         raise ExternalServiceError("No AI model configured. Select an installed model in Settings.")
+    generation = {}
+    if provider_id == "ai.ollama":
+        generation = {
+            "num_ctx": config.get("num_ctx") or settings.ollama_num_ctx,
+            "num_predict": config.get("num_predict") or settings.ollama_num_predict,
+        }
     cache_key = hashlib.sha256(json.dumps({
         "provider": provider_id,
         "prompt": request.prompt,
@@ -138,6 +144,7 @@ def complete(db: Session, request: AICompleteRequest, *, analysis_type: str | No
         "json_mode": request.json_mode,
         "temperature": request.temperature,
         "prompt_version": settings.ai_prompt_version,
+        "generation": generation,
     }, sort_keys=True).encode()).hexdigest()
     cached = _cache_get(cache_key)
     if cached is not None:
@@ -165,7 +172,7 @@ def complete(db: Session, request: AICompleteRequest, *, analysis_type: str | No
         raise error from exc
     _cache_set(cache_key, text)
     if analysis_type:
-        db.add(AIAnalysis(analysis_type=analysis_type, subject_type=subject_type, subject_id=subject_id, model=model, prompt_version=settings.ai_prompt_version, input_hash=cache_key, output={"text": text[:10000]}, status="completed"))
+        db.add(AIAnalysis(analysis_type=analysis_type, subject_type=subject_type, subject_id=subject_id, model=model, prompt_version=settings.ai_prompt_version, input_hash=cache_key, output={"text_length": len(text)}, status="completed"))
         db.commit()
     return AICompleteResponse(text=text, model=model, provider=provider_id, prompt_version=settings.ai_prompt_version, cached=False)
 

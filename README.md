@@ -4,7 +4,7 @@ CareerOS is a local-first AI career operating system for software engineers and 
 
 ## Status
 
-Phase 1+ foundation implemented: FastAPI backend, SQLite persistence with Alembic migrations, plugin-based AI/job/resume providers, versioned `/api/v1` endpoints, Next.js dashboard, Docker Compose configuration, and backend tests.
+Phase 1+ foundation implemented: FastAPI backend, SQLite persistence with Alembic migrations, plugin-based AI/job/resume providers, versioned `/api/v1` endpoints, Next.js dashboard, Docker Compose configuration, backend tests, DNS-pinned URL import, upload signature checks, `deterministic-v2` matching, and enum-validated application/job workflows.
 
 ## Architecture
 

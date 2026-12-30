@@ -1,8 +1,21 @@
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.models.enums import ApplicationStatus, FollowUpStatus
 from app.schemas.common import PaginatedResponse
+
+_APPLICATION_STATUSES = {status.value for status in ApplicationStatus}
+_FOLLOWUP_STATUSES = {status.value for status in FollowUpStatus}
+
+
+def _validate_choice(value: str | None, allowed: set[str], field: str) -> str | None:
+    if value is None:
+        return value
+    normalized = value.strip().lower()
+    if normalized not in allowed:
+        raise ValueError(f"{field} must be one of: {', '.join(sorted(allowed))}")
+    return normalized
 
 
 class ApplicationIn(BaseModel):
@@ -17,6 +30,11 @@ class ApplicationIn(BaseModel):
     recruiter_email: str | None = None
     notes: str | None = None
 
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, value: str) -> str:
+        return _validate_choice(value, _APPLICATION_STATUSES, "status")
+
 
 class ApplicationUpdate(BaseModel):
     title: str | None = None
@@ -30,6 +48,11 @@ class ApplicationUpdate(BaseModel):
     notes: str | None = None
     rejection_reason: str | None = None
     archived: bool | None = None
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, value: str | None) -> str | None:
+        return _validate_choice(value, _APPLICATION_STATUSES, "status")
 
 
 class ApplicationActivityIn(BaseModel):
@@ -60,6 +83,11 @@ class FollowUpIn(BaseModel):
     due_at: datetime
     note: str | None = None
     status: str = "pending"
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, value: str) -> str:
+        return _validate_choice(value, _FOLLOWUP_STATUSES, "status")
 
 
 class FollowUpOut(FollowUpIn):

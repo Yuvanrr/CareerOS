@@ -75,11 +75,15 @@ def get_settings(db: Session) -> SettingsOut:
         "embedding_model": app_settings.ollama_embedding_model,
         "prompt_version": app_settings.ai_prompt_version,
     }
-    storage = {"data_dir": "data", "upload_dir": "data/uploads"}
+    storage = {"data_dir": str(app_settings.data_dir), "upload_dir": str(app_settings.resolved_upload_dir)}
     return SettingsOut(ai=ai, storage=storage, preferences=prefs)
 
 
 def set_preference(db: Session, key: str, value: dict[str, Any]):
+    if key == "matching_weights":
+        from app.services.matching_service import validate_matching_weights
+
+        value = {"weights": validate_matching_weights(value)}
     repo = SettingsRepository(db)
     row = repo.set_preference(key, value)
     repo.commit()

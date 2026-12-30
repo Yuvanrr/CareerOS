@@ -1,9 +1,20 @@
 from datetime import date, datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
+from app.models.enums import EmploymentType, ExperienceLevel, JobStatus
 from app.schemas.common import PaginatedResponse
+
+
+def _enum_choice(value: str | None, enum_cls, field: str) -> str | None:
+    if value is None:
+        return value
+    normalized = value.strip().lower().replace("-", "_").replace(" ", "_")
+    allowed = {item.value for item in enum_cls}
+    if normalized not in allowed:
+        raise ValueError(f"{field} must be one of: {', '.join(sorted(allowed))}")
+    return normalized
 
 
 class JobSkillIn(BaseModel):
@@ -38,6 +49,22 @@ class JobIn(BaseModel):
     required_skills: list[str] = Field(default_factory=list)
     preferred_skills: list[str] = Field(default_factory=list)
 
+    @field_validator("employment_type")
+    @classmethod
+    def validate_employment_type(cls, value: str | None) -> str | None:
+        return _enum_choice(value, EmploymentType, "employment_type")
+
+    @field_validator("experience_level")
+    @classmethod
+    def validate_experience_level(cls, value: str | None) -> str | None:
+        return _enum_choice(value, ExperienceLevel, "experience_level")
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, value: str) -> str:
+        normalized = _enum_choice(value, JobStatus, "status")
+        return normalized or "discovered"
+
 
 class JobUpdate(BaseModel):
     title: str | None = None
@@ -57,6 +84,21 @@ class JobUpdate(BaseModel):
     closing_date: date | None = None
     required_skills: list[str] | None = None
     preferred_skills: list[str] | None = None
+
+    @field_validator("employment_type")
+    @classmethod
+    def validate_employment_type(cls, value: str | None) -> str | None:
+        return _enum_choice(value, EmploymentType, "employment_type")
+
+    @field_validator("experience_level")
+    @classmethod
+    def validate_experience_level(cls, value: str | None) -> str | None:
+        return _enum_choice(value, ExperienceLevel, "experience_level")
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, value: str | None) -> str | None:
+        return _enum_choice(value, JobStatus, "status")
 
 
 class JobOut(BaseModel):
@@ -166,6 +208,16 @@ class ImportUrlRequest(BaseModel):
     required_skills: list[str] = Field(default_factory=list)
     preferred_skills: list[str] = Field(default_factory=list)
     source_posting_id: str | None = None
+
+    @field_validator("employment_type")
+    @classmethod
+    def validate_employment_type(cls, value: str | None) -> str | None:
+        return _enum_choice(value, EmploymentType, "employment_type")
+
+    @field_validator("experience_level")
+    @classmethod
+    def validate_experience_level(cls, value: str | None) -> str | None:
+        return _enum_choice(value, ExperienceLevel, "experience_level")
 
 
 class ImportedJobDraft(BaseModel):

@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError, ValidationError
-from app.models import Application, ApplicationStatus, FollowUp, Interview, Job
+from app.models import Application, ApplicationStatus, FollowUp, Interview, Job, ResumeVersion
 from app.repositories import ApplicationRepository, JobRepository, ProfileRepository
 from app.schemas.applications import (
     ApplicationActivityIn,
@@ -29,6 +29,11 @@ def _detail(app: Application) -> ApplicationDetailOut:
     return ApplicationDetailOut.model_validate(app)
 
 
+def _validate_resume_version(db: Session, version_id: int | None) -> None:
+    if version_id is not None and db.get(ResumeVersion, version_id) is None:
+        raise NotFoundError("Resume version not found")
+
+
 def create_application(db: Session, payload: ApplicationIn) -> ApplicationDetailOut:
     repo = ApplicationRepository(db)
     job = None
@@ -40,6 +45,7 @@ def create_application(db: Session, payload: ApplicationIn) -> ApplicationDetail
     company_name = payload.company_name or (job.company_name if job else None)
     if not title or not company_name:
         raise ValidationError("title and company_name are required when job_id is not provided")
+    _validate_resume_version(db, payload.resume_version_id)
     app = Application(
         job_id=job.id if job else None,
         profile_id=_profile_id(db),
@@ -79,7 +85,11 @@ def update_application(db: Session, application_id: int, payload: ApplicationUpd
     if app is None:
         raise NotFoundError("Application not found")
     data = payload.model_dump(exclude_unset=True)
+    _validate_resume_version(db, data.get("resume_version_id"))
     old_status = app.status
+    new_status = data.get("status")
+    if old_status in {ApplicationStatus.REJECTED.value, ApplicationStatus.WITHDRAWN.value} and new_status and new_status not in {ApplicationStatus.ARCHIVED.value, old_status}:
+        raise ValidationError("Rejected or withdrawn applications cannot be moved back into the active pipeline")
     for key, value in data.items():
         setattr(app, key, value)
     if "status" in data and data["status"] != old_status:
@@ -88,6 +98,8 @@ def update_application(db: Session, application_id: int, payload: ApplicationUpd
         app.applied_at = date.today()
     if app.status == ApplicationStatus.REJECTED.value and app.rejection_reason is None:
         app.rejection_reason = "Not provided"
+    if app.status == ApplicationStatus.ARCHIVED.value:
+        app.archived = True
     repo.commit()
     return _detail(repo.get(application_id))
 

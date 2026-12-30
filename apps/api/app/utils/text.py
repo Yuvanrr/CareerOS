@@ -15,6 +15,33 @@ TECH_SKILLS = [
 
 SKILL_PATTERNS = {skill: re.compile(rf"(?<![a-z0-9+#.]){re.escape(skill)}(?![a-z0-9+#.])", re.IGNORECASE) for skill in TECH_SKILLS}
 
+SKILL_ALIASES = {
+    "postgres": "postgresql",
+    "postgresql": "postgresql",
+    "nodejs": "node.js",
+    "node.js": "node.js",
+    "js": "javascript",
+    "javascript": "javascript",
+    "ts": "typescript",
+    "typescript": "typescript",
+    "k8s": "kubernetes",
+    "kubernetes": "kubernetes",
+    "aws": "aws",
+    "amazon web services": "aws",
+    "gcp": "gcp",
+    "google cloud": "gcp",
+    "ci/cd": "ci/cd",
+    "continuous integration": "ci/cd",
+    "c#": "csharp",
+    "csharp": "csharp",
+    "c++": "cpp",
+    "cpp": "cpp",
+    ".net": "dotnet",
+    "dotnet": "dotnet",
+    "mongo": "mongodb",
+    "mongodb": "mongodb",
+}
+
 
 def normalize_text(value: str | None) -> str:
     if not value:
@@ -23,11 +50,27 @@ def normalize_text(value: str | None) -> str:
 
 
 def normalize_key(value: str | None) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", normalize_text(value).lower()).strip()
+    return re.sub(r"[^a-z0-9+#.]+", " ", normalize_text(value).lower()).strip()
+
+
+def canonical_skill(value: str | None) -> str:
+    key = normalize_key(value)
+    return SKILL_ALIASES.get(key, key)
 
 
 def tokenize(value: str | None) -> set[str]:
     return set(re.findall(r"[a-z0-9+#.]+", normalize_key(value)))
+
+
+def contains_skill(text: str | None, skill: str | None) -> bool:
+    if not text or not skill:
+        return False
+    key = canonical_skill(skill)
+    if not key:
+        return False
+    parts = [re.escape(part) for part in key.split()]
+    pattern = r"\s+".join(parts)
+    return re.search(rf"(?<![a-z0-9+#.]){pattern}(?![a-z0-9+#.])", text, re.IGNORECASE) is not None
 
 
 def extract_skills(text: str | None) -> list[str]:
@@ -66,25 +109,31 @@ def _ip_is_public(value: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     )
 
 
-def _resolved_addresses_are_public(host: str, port: int | None) -> bool:
+def _resolved_addresses(host: str, port: int | None) -> list[str]:
     try:
         infos = socket.getaddrinfo(host, port if port is not None else 0, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
         raise ValueError(f"Could not resolve host: {host}") from exc
-    addresses = {info[4][0] for info in infos}
+    addresses = []
+    seen = set()
+    for info in infos:
+        address = info[4][0].split("%")[0]
+        if address not in seen:
+            seen.add(address)
+            addresses.append(address)
     if not addresses:
         raise ValueError(f"Could not resolve host: {host}")
     for address in addresses:
         try:
-            ip = ipaddress.ip_address(address.split("%")[0])
+            ip = ipaddress.ip_address(address)
         except ValueError as exc:
             raise ValueError(f"Resolved address is invalid: {address}") from exc
         if not _ip_is_public(ip):
             raise ValueError("URL resolves to a private, local, or reserved address")
-    return True
+    return addresses
 
 
-def validate_external_url(url: str) -> str:
+def resolve_external_url(url: str) -> tuple[str, str, int | None, list[str]]:
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"}:
         raise ValueError("Only http and https URLs are allowed")
@@ -108,6 +157,10 @@ def validate_external_url(url: str) -> str:
     if ip is not None:
         if not _ip_is_public(ip):
             raise ValueError("Private, local, or reserved IP addresses are not allowed")
-        return url
-    _resolved_addresses_are_public(host, port)
+        return url, host, port, [str(ip)]
+    return url, host, port, _resolved_addresses(host, port)
+
+
+def validate_external_url(url: str) -> str:
+    resolve_external_url(url)
     return url

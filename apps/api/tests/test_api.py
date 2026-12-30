@@ -15,7 +15,7 @@ os.environ["CAREEROS_OLLAMA_ENABLED"] = "false"
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.utils.text import validate_external_url
+from app.utils.text import resolve_external_url, validate_external_url
 
 
 def make_client():
@@ -230,3 +230,113 @@ def test_ai_structured_json_extraction():
     assert _extract_json('prefix {"a": 1} suffix') == {"a": 1}
     with pytest.raises(ValueError):
         _extract_json("not json")
+
+
+def test_external_url_resolve_returns_validated_addresses(monkeypatch):
+    def public_addrinfo(host, port, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443))]
+
+    monkeypatch.setattr("app.utils.text.socket.getaddrinfo", public_addrinfo)
+    url, host, port, addresses = resolve_external_url("https://jobs.example.com/posting/1")
+    assert url == "https://jobs.example.com/posting/1"
+    assert host == "jobs.example.com"
+    assert addresses == ["93.184.216.34"]
+
+
+def test_pinned_backend_connects_to_validated_ip():
+    import httpcore
+
+    from app.utils.http import _PinnedBackend
+
+    calls = []
+
+    def fake_connect(self, host, port, timeout=None, local_address=None, socket_options=None):
+        calls.append((host, port))
+        return "stream"
+
+    original = httpcore.SyncBackend.connect_tcp
+    httpcore.SyncBackend.connect_tcp = fake_connect
+    try:
+        backend = _PinnedBackend(["93.184.216.34"])
+        assert backend.connect_tcp("jobs.example.com", 443) == "stream"
+    finally:
+        httpcore.SyncBackend.connect_tcp = original
+    assert calls == [("93.184.216.34", 443)]
+
+
+def test_matching_weights_are_validated_and_normalized():
+    from app.services.matching_service import validate_matching_weights
+
+    assert validate_matching_weights({"skill": 2, "eligibility": 1, "suitability": 1}) == {"skill": 0.5, "eligibility": 0.25, "suitability": 0.25}
+    with pytest.raises(ValueError):
+        validate_matching_weights({"skill": -1})
+    with pytest.raises(ValueError):
+        validate_matching_weights({"skill": 0, "eligibility": 0, "suitability": 0})
+
+
+def test_application_status_validation_and_terminal_transition():
+    with make_client() as client:
+        app_response = client.post("/api/v1/applications", json={"title": "Engineer", "company_name": "Acme", "status": "interested"})
+        assert app_response.status_code == 201
+        application = app_response.json()
+
+        bad = client.patch(f"/api/v1/applications/{application['id']}", json={"status": "not_a_status"})
+        assert bad.status_code == 422
+
+        rejected = client.patch(f"/api/v1/applications/{application['id']}", json={"status": "rejected", "rejection_reason": "No response"})
+        assert rejected.status_code == 200
+        reopened = client.patch(f"/api/v1/applications/{application['id']}", json={"status": "applied"})
+        assert reopened.status_code == 422
+        assert "cannot be moved back" in reopened.json()["error"]["message"]
+
+
+def test_resume_upload_rejects_signature_mismatch():
+    with make_client() as client:
+        response = client.post(
+            "/api/v1/resumes",
+            files={"file": ("resume.pdf", io.BytesIO(b"this is not a pdf"), "application/pdf")},
+            data={"title": "Bad PDF"},
+        )
+        assert response.status_code == 422
+        resumes = client.get("/api/v1/resumes").json()
+        assert all(item["original_filename"] != "resume.pdf" for item in resumes["items"])
+
+
+def test_resume_docx_tables_are_extracted():
+    from docx import Document
+
+    document = Document()
+    document.add_paragraph("Alex Rivera")
+    table = document.add_table(rows=1, cols=2)
+    table.cell(0, 0).text = "Skills"
+    table.cell(0, 1).text = "Python, SQL"
+    buffer = io.BytesIO()
+    document.save(buffer)
+    buffer.seek(0)
+
+    with make_client() as client:
+        response = client.post(
+            "/api/v1/resumes",
+            files={"file": ("resume.docx", buffer, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+            data={"title": "DOCX Resume"},
+        )
+        assert response.status_code == 201
+        resume = response.json()
+        detail = client.get(f"/api/v1/resumes/{resume['id']}").json()
+        assert "Python, SQL" in detail["versions"][0]["content"]
+
+
+def test_matching_uses_skill_aliases_and_verified_evidence():
+    with make_client() as client:
+        client.put("/api/v1/profile", json={"full_name": "Alias Tester", "skills": [{"name": "PostgreSQL", "verified": True}]})
+        job = client.post("/api/v1/jobs", json={
+            "title": "Backend Engineer",
+            "company_name": "Alias Co",
+            "description": "Postgres-backed APIs.",
+            "required_skills": ["postgres"],
+            "source_posting_id": "alias-job-1",
+        }).json()
+        detail = client.get(f"/api/v1/jobs/{job['id']}").json()
+        assert "postgresql" in detail["match"]["matched_skills"]
+        assert detail["match"]["scoring_version"] == "deterministic-v2"
+        assert not any("self-reported" in concern for concern in detail["match"]["concerns"])

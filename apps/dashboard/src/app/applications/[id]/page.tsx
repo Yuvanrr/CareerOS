@@ -54,25 +54,40 @@ export default function ApplicationDetailPage() {
   const addNote = async (event: FormEvent) => {
     event.preventDefault();
     if (!application || !note.trim()) return;
-    await api.post<Application>(`/applications/${application.id}/activities`, { activity_type: "note", message: note });
-    setNote("");
-    await load();
+    try {
+      await api.post<Application>(`/applications/${application.id}/activities`, { activity_type: "note", message: note });
+      setNote("");
+      setMessage("Note added.");
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to add note");
+    }
   };
 
   const addInterview = async (event: FormEvent) => {
     event.preventDefault();
     if (!application) return;
-    await api.post<Application>(`/applications/${application.id}/interviews`, { interview_type: interview.interview_type || null, scheduled_at: interview.scheduled_at ? new Date(interview.scheduled_at).toISOString() : null, notes: interview.notes || null });
-    setInterview({ interview_type: "", scheduled_at: "", notes: "" });
-    await load();
+    try {
+      await api.post<Application>(`/applications/${application.id}/interviews`, { interview_type: interview.interview_type || null, scheduled_at: interview.scheduled_at ? new Date(interview.scheduled_at).toISOString() : null, notes: interview.notes || null });
+      setInterview({ interview_type: "", scheduled_at: "", notes: "" });
+      setMessage("Interview scheduled.");
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to schedule interview");
+    }
   };
 
   const addFollowup = async (event: FormEvent) => {
     event.preventDefault();
     if (!application || !followup.due_at) return;
-    await api.post<Application>(`/applications/${application.id}/followups`, { due_at: new Date(followup.due_at).toISOString(), note: followup.note || null });
-    setFollowup({ due_at: "", note: "" });
-    await load();
+    try {
+      await api.post<Application>(`/applications/${application.id}/followups`, { due_at: new Date(followup.due_at).toISOString(), note: followup.note || null });
+      setFollowup({ due_at: "", note: "" });
+      setMessage("Follow-up scheduled.");
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to schedule follow-up");
+    }
   };
 
   if (loading) return <Loading label="Loading application…" />;
@@ -102,12 +117,12 @@ export default function ApplicationDetailPage() {
         <div className="space-y-6 lg:col-span-2">
           <Card>
             <CardHeader title="Details" />
-            <div className="grid gap-4 px-5 py-5 md:grid-cols-2">
+            <div key={application.id} className="grid gap-4 px-5 py-5 md:grid-cols-2">
               <Field label="Applied at"><Input type="date" value={application.applied_at ?? ""} onChange={(e) => update({ applied_at: e.target.value || null })} /></Field>
-              <Field label="Rejection reason"><Input value={application.rejection_reason ?? ""} onChange={(e) => update({ rejection_reason: e.target.value || null })} /></Field>
-              <Field label="Recruiter name"><Input value={application.recruiter_name ?? ""} onChange={(e) => update({ recruiter_name: e.target.value || null })} /></Field>
-              <Field label="Recruiter email"><Input type="email" value={application.recruiter_email ?? ""} onChange={(e) => update({ recruiter_email: e.target.value || null })} /></Field>
-              <div className="md:col-span-2"><Field label="Notes"><Textarea rows={5} value={application.notes ?? ""} onChange={(e) => update({ notes: e.target.value })} /></Field></div>
+              <Field label="Rejection reason"><Input defaultValue={application.rejection_reason ?? ""} onBlur={(e) => { if (e.target.value !== (application.rejection_reason ?? "")) void update({ rejection_reason: e.target.value || null }); }} /></Field>
+              <Field label="Recruiter name"><Input defaultValue={application.recruiter_name ?? ""} onBlur={(e) => { if (e.target.value !== (application.recruiter_name ?? "")) void update({ recruiter_name: e.target.value || null }); }} /></Field>
+              <Field label="Recruiter email"><Input type="email" defaultValue={application.recruiter_email ?? ""} onBlur={(e) => { if (e.target.value !== (application.recruiter_email ?? "")) void update({ recruiter_email: e.target.value || null }); }} /></Field>
+              <div className="md:col-span-2"><Field label="Notes"><Textarea rows={5} defaultValue={application.notes ?? ""} onBlur={(e) => { if (e.target.value !== (application.notes ?? "")) void update({ notes: e.target.value }); }} /></Field></div>
             </div>
           </Card>
 
