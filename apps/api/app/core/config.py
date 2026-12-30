@@ -25,10 +25,16 @@ class Settings(BaseSettings):
     allowed_resume_extensions: str = "pdf,docx,txt,md"
 
     ollama_base_url: str = "http://127.0.0.1:11434"
-    ollama_model: str = "llama3.1"
+    ollama_model: str = ""
+    ollama_embedding_model: str = ""
     ollama_timeout_seconds: int = 60
+    ollama_temperature: float = 0.2
+    ollama_num_ctx: int = 8192
+    ollama_num_predict: int = 1024
     ollama_enabled: bool = True
     ai_prompt_version: str = "careeros-v1"
+    ai_cache_size: int = 128
+    ai_max_prompt_chars: int = 32000
 
     @property
     def cors_origin_list(self) -> list[str]:

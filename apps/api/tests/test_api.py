@@ -1,7 +1,10 @@
 import io
 import os
 import shutil
+import socket
 from pathlib import Path
+
+import pytest
 
 _TEST_DATA_DIR = Path(__file__).resolve().parents[1] / ".test-data"
 shutil.rmtree(_TEST_DATA_DIR, ignore_errors=True)
@@ -12,6 +15,7 @@ os.environ["CAREEROS_OLLAMA_ENABLED"] = "false"
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.utils.text import validate_external_url
 
 
 def make_client():
@@ -24,6 +28,53 @@ def test_health():
         assert response.status_code == 200
         assert response.json()["status"] == "healthy"
         assert client.get("/api/v1/health").json()["version"] == "v1"
+
+
+def test_external_url_validation_blocks_local_targets():
+    blocked = [
+        "http://127.0.0.1/jobs/1",
+        "http://localhost/jobs/1",
+        "http://localhost:8000/jobs/1",
+        "http://169.254.169.254/latest/meta-data",
+        "http://[::1]/jobs/1",
+        "ftp://example.com/jobs/1",
+        "https://user:pass@example.com/jobs/1",
+    ]
+    for url in blocked:
+        with pytest.raises(ValueError):
+            validate_external_url(url)
+
+
+def test_external_url_validation_uses_resolved_addresses(monkeypatch):
+    def public_addrinfo(host, port, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443))]
+
+    monkeypatch.setattr("app.utils.text.socket.getaddrinfo", public_addrinfo)
+    assert validate_external_url("https://jobs.example.com/posting/1") == "https://jobs.example.com/posting/1"
+
+    def private_addrinfo(host, port, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.8", port or 443))]
+
+    monkeypatch.setattr("app.utils.text.socket.getaddrinfo", private_addrinfo)
+    with pytest.raises(ValueError):
+        validate_external_url("https://internal.example.com/posting/1")
+
+
+def test_import_url_preview_rejects_local_targets():
+    with make_client() as client:
+        response = client.post("/api/v1/jobs/import-url/preview", json={"url": "http://127.0.0.1/jobs/1"})
+        assert response.status_code == 422
+
+
+def test_ai_status_reports_unavailable_without_ollama():
+    with make_client() as client:
+        response = client.get("/api/v1/ai/status")
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["provider"] == "ai.ollama"
+        assert payload["enabled"] is False
+        assert payload["available"] is False
+        assert payload["error"]
 
 
 def test_profile_and_job_match_workflow():
@@ -147,6 +198,8 @@ Python, SQL, FastAPI
         payload = optimized.json()
         assert payload["requires_user_approval"] is True
         assert payload["draft_version_id"] is not None
+        assert payload["ai_available"] is False
+        assert payload["draft_ai_generated"] is False
 
         exported = client.get(f"/api/v1/resumes/{resume['id']}/export?format=txt")
         assert exported.status_code == 200
@@ -163,6 +216,17 @@ def test_plugins_and_settings():
 
         settings = client.get("/api/v1/settings").json()
         assert settings["ai"]["provider"] == "ollama"
+        assert "default_model" in settings["ai"]
+        assert "embedding_model" in settings["ai"]
         assert client.put("/api/v1/settings/preferences/ui", json={"value": {"theme": "dark"}}).status_code == 200
         export = client.get("/api/v1/settings/export").json()
         assert "profile" in export
+
+
+def test_ai_structured_json_extraction():
+    from app.services.ai_service import _extract_json
+
+    assert _extract_json('```json\n{"ok": true}\n```') == {"ok": True}
+    assert _extract_json('prefix {"a": 1} suffix') == {"a": 1}
+    with pytest.raises(ValueError):
+        _extract_json("not json")

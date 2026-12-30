@@ -1,11 +1,9 @@
 from html.parser import HTMLParser
 from typing import Any
 
-import httpx
-
 from app.core.exceptions import ExternalServiceError, ValidationError
-from app.plugins.base import JobSourcePlugin, Plugin, PluginHealth, PluginInfo
-from app.utils.text import validate_external_url
+from app.plugins.base import JobSourcePlugin, PluginHealth, PluginInfo
+from app.utils.http import safe_get
 
 
 class _MetaParser(HTMLParser):
@@ -43,7 +41,11 @@ class UrlImportPlugin(JobSourcePlugin):
         capabilities=["import_url"],
         config_schema={
             "type": "object",
-            "properties": {"timeout_seconds": {"type": "integer", "default": 15}},
+            "properties": {
+                "timeout_seconds": {"type": "integer", "default": 15},
+                "max_bytes": {"type": "integer", "default": 1000000},
+                "max_redirects": {"type": "integer", "default": 5},
+            },
         },
     )
 
@@ -57,27 +59,29 @@ class UrlImportPlugin(JobSourcePlugin):
         return []
 
     def import_url(self, url: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
+        cfg = config or {}
+        timeout = float(cfg.get("timeout_seconds", 15))
+        max_bytes = int(cfg.get("max_bytes", 1_000_000))
+        max_redirects = int(cfg.get("max_redirects", 5))
         try:
-            safe_url = validate_external_url(url)
+            response = safe_get(url, timeout=timeout, max_bytes=max_bytes, max_redirects=max_redirects)
+        except ValidationError as exc:
+            raise ValidationError(str(exc)) from exc
+        except ExternalServiceError as exc:
+            raise ExternalServiceError(str(exc)) from exc
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
-        timeout = float((config or {}).get("timeout_seconds", 15))
-        try:
-            with httpx.Client(timeout=timeout, follow_redirects=True, headers={"User-Agent": "CareerOS/0.1 (+local-first)"}) as client:
-                response = client.get(safe_url)
-                response.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise ExternalServiceError(f"Could not import job URL: {exc}") from exc
         content_type = response.headers.get("content-type", "")
         if "html" not in content_type and "text" not in content_type:
             raise ValidationError("URL did not return HTML or text content")
         parser = _MetaParser()
         parser.feed(response.text[:500_000])
-        title = " ".join(parser.title.split()) or safe_url
+        title = " ".join(parser.title.split()) or response.url
         description = " ".join(parser.description.split())
         return {
-            "url": str(response.url),
+            "url": response.url,
             "title": title,
-            "description": description or response.text[:4000],
+            "description": description or response.text[:8000],
+            "text": response.text,
             "content_type": content_type,
         }

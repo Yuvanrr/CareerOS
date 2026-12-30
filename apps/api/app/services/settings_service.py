@@ -4,6 +4,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings as get_app_settings
 from app.core.exceptions import ValidationError
 from app.models import (
     AIAnalysis,
@@ -62,13 +63,17 @@ def _column_rows(db: Session, model) -> list[dict[str, Any]]:
 
 
 def get_settings(db: Session) -> SettingsOut:
+    app_settings = get_app_settings()
     repo = SettingsRepository(db)
     prefs = {row.key: row.value for row in repo.list_preferences()}
     ai_row = repo.get_plugin_config("ai.ollama")
     ai = {
         "provider": "ollama",
-        "enabled": ai_row.enabled if ai_row else True,
+        "enabled": ai_row.enabled if ai_row else app_settings.ollama_enabled,
         "config": ai_row.config if ai_row else {},
+        "default_model": app_settings.ollama_model,
+        "embedding_model": app_settings.ollama_embedding_model,
+        "prompt_version": app_settings.ai_prompt_version,
     }
     storage = {"data_dir": "data", "upload_dir": "data/uploads"}
     return SettingsOut(ai=ai, storage=storage, preferences=prefs)

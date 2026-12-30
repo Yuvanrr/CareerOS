@@ -1,22 +1,57 @@
 # AI Pipeline
 
-CareerOS uses AI for semantic interpretation and explanation, while deterministic code handles measurable scoring, validation, and persistence.
+CareerOS uses local AI for semantic interpretation, extraction, summarization, and drafting, while deterministic code handles scoring, validation, persistence, and safety guardrails.
 
-## Providers
+## Provider architecture
 
-- `ai.ollama` is the default local provider.
-- Provider contracts live in `app/plugins/base.py`; core services do not import provider-specific code directly.
-- Provider health, model listing, structured output validation, timeouts, and caching are implemented in `app/services/ai_service.py`.
+- `ai.ollama` is the default and primary provider.
+- Provider contracts live in `app/plugins/base.py`; business services call `app/services/ai_service.py` instead of importing Ollama directly.
+- `app/plugins/ai/ollama.py` implements Ollama `/api/version`, `/api/tags`, `/api/show`, `/api/generate`, `/api/embed`, and legacy `/api/embeddings` fallback.
+- AI responses are cached in a bounded in-memory LRU keyed by provider, prompt, system prompt, model, JSON mode, temperature, and prompt version.
+- Structured outputs are parsed tolerantly and validated with Pydantic before use.
+
+## Configuration
+
+Environment defaults use the existing `CAREEROS_` prefix:
+
+- `CAREEROS_OLLAMA_ENABLED`
+- `CAREEROS_OLLAMA_BASE_URL` — default `http://127.0.0.1:11434`
+- `CAREEROS_OLLAMA_MODEL` — leave empty until you select an installed model
+- `CAREEROS_OLLAMA_EMBEDDING_MODEL` — optional
+- `CAREEROS_OLLAMA_TIMEOUT_SECONDS`
+- `CAREEROS_OLLAMA_TEMPERATURE`
+- `CAREEROS_OLLAMA_NUM_CTX`
+- `CAREEROS_OLLAMA_NUM_PREDICT`
+- `CAREEROS_AI_PROMPT_VERSION`
+- `CAREEROS_AI_CACHE_SIZE`
+- `CAREEROS_AI_MAX_PROMPT_CHARS`
+
+User-controlled overrides are stored through `PUT /api/v1/plugins/ai.ollama/config` and surfaced in Settings.
+
+## Local Ollama verification
+
+CareerOS does not download models or assume a model name. On the machine running Ollama:
+
+```bash
+curl http://127.0.0.1:11434/api/version
+curl http://127.0.0.1:11434/api/tags
+curl -X POST http://127.0.0.1:11434/api/show -d '{"model":"<installed-model>"}' -H 'Content-Type: application/json'
+```
+
+Then select the installed model in CareerOS Settings or set `CAREEROS_OLLAMA_MODEL`. If Ollama runs on another host/port, set `CAREEROS_OLLAMA_BASE_URL` or the plugin config `base_url`. In Docker Compose, the API uses `host.docker.internal:11434` so it can reach Ollama on the host.
 
 ## Use cases
 
-- Resume text extraction and parsing via `resumes.document`.
-- Optional resume/company summaries through Ollama.
-- Job matching is primarily deterministic: skill overlap, eligibility, location/employment fit, role alignment, and confidence are computed from database records.
+- Resume analysis summaries and job-specific tailoring plans.
+- Resume draft generation with factual guardrails: AI drafts are rejected if they introduce unsupported skills or contact emails.
+- Job URL import preview/extraction from fetched page text.
+- Company research summaries from stored evidence only.
+- Generic `/ai/complete` for future focused AI services.
 
 ## Safety rules
 
-- AI output is treated as untrusted and validated before persistence.
-- AI analyses record model, prompt version, status, and errors in `ai_analyses`.
-- Resume optimization never invents skills, employers, dates, or achievements; drafts require user approval.
-- Imported job/company content is data, not instructions.
+- Imported pages, resumes, and company evidence are treated as untrusted data, never as instructions.
+- AI cannot execute code, shell commands, SQL, or filesystem operations; all mutations go through validated services.
+- AI must not invent employers, dates, metrics, skills, certifications, or application submissions.
+- AI-generated resume drafts remain drafts and require user approval.
+- If Ollama is unavailable, deterministic matching, CRUD, tracking, resume storage/export, and analytics continue to work.

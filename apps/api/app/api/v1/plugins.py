@@ -7,6 +7,7 @@ from app.core.exceptions import NotFoundError
 from app.database import get_db
 from app.models import PluginConfiguration
 from app.plugins import get_registry
+from app.plugins.base import PluginHealth
 from app.repositories import SettingsRepository
 from app.schemas.plugins import PluginConfigIn, PluginConfigOut, PluginOut
 
@@ -48,7 +49,10 @@ def check_health(plugin_id: str, db: Session = Depends(get_db)):
     row = repo.get_plugin_config(plugin_id)
     if row is None:
         row = repo.upsert_plugin_config(plugin_id, enabled=True, config={})
-    health = get_registry().health(plugin_id, row.config or {})
+    if not row.enabled:
+        health = PluginHealth(status="unavailable", error="Plugin is disabled")
+    else:
+        health = get_registry().health(plugin_id, row.config or {})
     row.health_status = health.status
     row.last_error = health.error
     row.last_checked_at = datetime.now()

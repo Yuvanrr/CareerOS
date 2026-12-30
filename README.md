@@ -64,10 +64,11 @@ This starts the API on `8000` and dashboard on `3000`. Ollama should run on the 
 
 ## AI and privacy
 
-- Ollama is the default local inference provider.
-- Resumes and career history are not sent to remote AI services by default.
+- Ollama is the default local inference provider; CareerOS discovers installed models instead of assuming a model name.
+- Resumes, career history, and imported pages are not sent to remote AI services by default.
 - Structured AI output is validated and recorded with model/prompt versions.
-- Deterministic matching works even when Ollama is unavailable.
+- AI resume drafts are guardrailed against unsupported skills/contact details and still require approval.
+- Deterministic matching, CRUD, tracking, resume storage/export, and analytics work even when Ollama is unavailable.
 - Data export and full local deletion are available under Settings.
 
 ## Testing
@@ -89,7 +90,16 @@ pnpm build
 
 ## Configuration
 
-Copy `.env.example` to `.env` for local overrides. Important settings include `CAREEROS_DATABASE_URL`/`CAREEROS_DATA_DIR`, `CAREEROS_CORS_ORIGINS`, `CAREEROS_OLLAMA_*`, and `NEXT_PUBLIC_API_URL`.
+Copy `.env.example` to `.env` for local overrides. Important settings include `CAREEROS_DATABASE_URL`/`CAREEROS_DATA_DIR`, `CAREEROS_CORS_ORIGINS`, `CAREEROS_OLLAMA_*`, `CAREEROS_AI_*`, and `NEXT_PUBLIC_API_URL`.
+
+For Ollama, first verify the local service and installed models:
+
+```bash
+curl http://127.0.0.1:11434/api/version
+curl http://127.0.0.1:11434/api/tags
+```
+
+Then set `CAREEROS_OLLAMA_MODEL` to one of the installed model names, or choose it in Settings after the API discovers `/api/tags`. See `docs/06-ai-pipeline.md` for the full verification procedure.
 
 ## Documentation
 

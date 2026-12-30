@@ -1,4 +1,6 @@
+import ipaddress
 import re
+import socket
 from urllib.parse import urlparse
 
 TECH_SKILLS = [
@@ -44,6 +46,44 @@ def jaccard_similarity(left: set[str], right: set[str]) -> float:
     return len(left & right) / len(left | right)
 
 
+_LOCAL_HOSTNAMES = {
+    "localhost",
+    "localhost.localdomain",
+    "metadata",
+    "metadata.google.internal",
+}
+_LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home.arpa", ".corp", ".intranet")
+
+
+def _ip_is_public(value: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return value.is_global and not (
+        value.is_private
+        or value.is_loopback
+        or value.is_link_local
+        or value.is_multicast
+        or value.is_reserved
+        or value.is_unspecified
+    )
+
+
+def _resolved_addresses_are_public(host: str, port: int | None) -> bool:
+    try:
+        infos = socket.getaddrinfo(host, port if port is not None else 0, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise ValueError(f"Could not resolve host: {host}") from exc
+    addresses = {info[4][0] for info in infos}
+    if not addresses:
+        raise ValueError(f"Could not resolve host: {host}")
+    for address in addresses:
+        try:
+            ip = ipaddress.ip_address(address.split("%")[0])
+        except ValueError as exc:
+            raise ValueError(f"Resolved address is invalid: {address}") from exc
+        if not _ip_is_public(ip):
+            raise ValueError("URL resolves to a private, local, or reserved address")
+    return True
+
+
 def validate_external_url(url: str) -> str:
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"}:
@@ -52,4 +92,22 @@ def validate_external_url(url: str) -> str:
         raise ValueError("URL must include a host")
     if parsed.username or parsed.password:
         raise ValueError("URLs with embedded credentials are not allowed")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("URL has an invalid port") from exc
+    host = (parsed.hostname or "").rstrip(".").lower()
+    if not host:
+        raise ValueError("URL must include a host")
+    if host in _LOCAL_HOSTNAMES or host.endswith(_LOCAL_SUFFIXES):
+        raise ValueError("Local or internal hostnames are not allowed")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if not _ip_is_public(ip):
+            raise ValueError("Private, local, or reserved IP addresses are not allowed")
+        return url
+    _resolved_addresses_are_public(host, port)
     return url

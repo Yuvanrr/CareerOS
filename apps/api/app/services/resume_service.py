@@ -13,7 +13,8 @@ from app.models import Job, Resume, ResumeVersion, UserProfile
 from app.plugins import get_registry
 from app.plugins.resumes.document import DocumentResumeProcessor
 from app.repositories import JobRepository, ProfileRepository, ResumeRepository
-from app.schemas.resumes import ResumeAnalysisOut, ResumeDetailOut, ResumeOptimizeRequest, ResumeOptimizeResponse, ResumeOut, ResumeVersionCreate, ResumeVersionOut
+from app.schemas.ai import AICompleteRequest
+from app.schemas.resumes import ResumeAnalysisOut, ResumeDetailOut, ResumeOptimizeRequest, ResumeOptimizeResponse, ResumeOut, ResumeTailoringPlan, ResumeVersionCreate, ResumeVersionOut
 from app.services import ai_service, matching_service
 from app.utils import extract_skills, normalize_key, normalize_text, save_upload
 
@@ -193,6 +194,90 @@ def analyze_resume(db: Session, resume_id: int, version_id: int | None = None) -
     )
 
 
+def _profile_fact_lines(profile: UserProfile | None) -> list[str]:
+    if profile is None:
+        return ["No career profile is available."]
+    lines = [
+        f"Name: {profile.full_name or 'Not provided'}",
+        f"Headline: {profile.headline or 'Not provided'}",
+        f"Location: {profile.location or 'Not provided'}",
+        f"Summary: {profile.summary or 'Not provided'}",
+        f"Experience level: {profile.experience_level or 'Not provided'}",
+        f"Years of experience: {profile.years_experience if profile.years_experience is not None else 'Not provided'}",
+        f"Target roles: {', '.join(profile.target_roles or []) or 'Not provided'}",
+        f"Preferred locations: {', '.join(profile.preferred_locations or []) or 'Not provided'}",
+        f"Employment preferences: {', '.join(profile.employment_preferences or []) or 'Not provided'}",
+        f"Relocation: {profile.relocation or 'Not provided'}",
+        f"Career objective: {profile.career_objective or 'Not provided'}",
+        f"Salary expectation: {profile.salary_min or ''}-{profile.salary_max or ''} {profile.salary_currency or ''}".strip(),
+    ]
+    for edu in profile.education or []:
+        lines.append(f"Education: {edu.degree or ''} {edu.field or ''} at {edu.institution} ({edu.start_date or ''}-{edu.end_date or ''}) verified={edu.verified}")
+    for exp in profile.experiences or []:
+        lines.append(
+            f"Experience: {exp.title} at {exp.company} ({exp.start_date or ''}-{exp.end_date or 'present' if exp.is_current else exp.end_date or ''}) "
+            f"verified={exp.verified}. {exp.description or ''} Achievements: {'; '.join(exp.achievements or [])}"
+        )
+    for proj in profile.projects or []:
+        lines.append(f"Project: {proj.name}. {proj.description or ''} Technologies: {', '.join(proj.technologies or [])} verified={proj.verified}")
+    for skill in profile.skills or []:
+        lines.append(f"Skill: {skill.name} proficiency={skill.proficiency or 'Not provided'} years={skill.years if skill.years is not None else 'Not provided'} verified={skill.verified}")
+    for cert in profile.certifications or []:
+        lines.append(f"Certification: {cert.name} issuer={cert.issuer or 'Not provided'} verified={cert.verified}")
+    return lines
+
+
+def _tailoring_evidence(job: Job, profile: UserProfile | None, resume_text: str) -> tuple[str, str, set[str]]:
+    fact_lines = _profile_fact_lines(profile)
+    fact_lines.append("ORIGINAL RESUME TEXT:")
+    fact_lines.append(resume_text[:9000])
+    fact_text = "\n".join(fact_lines)[:18000]
+    job_lines = [
+        f"Target job: {job.title} at {job.company_name}",
+        f"Location: {job.location or 'Not provided'}",
+        f"Employment type: {job.employment_type or 'Not provided'}",
+        f"Experience level: {job.experience_level or 'Not provided'}",
+        f"Salary: {job.salary_min or ''}-{job.salary_max or ''} {job.salary_currency or ''}".strip(),
+        f"Description:\n{(job.description or '')[:5000]}",
+        f"Responsibilities:\n" + "\n".join(f"- {item}" for item in (job.responsibilities or [])[:15]),
+        f"Qualifications:\n" + "\n".join(f"- {item}" for item in (job.qualifications or [])[:15]),
+        f"Required skills: {', '.join(link.skill_name for link in job.skill_links if link.requirement == 'required') or 'Not specified'}",
+        f"Preferred skills: {', '.join(link.skill_name for link in job.skill_links if link.requirement == 'preferred') or 'Not specified'}",
+    ]
+    prompt = "\n\n".join([fact_text, "TARGET JOB:\n" + "\n".join(job_lines)])[:28000]
+    allowed_skills = {normalize_key(skill.name) for skill in (profile.skills if profile else []) if skill.name}
+    allowed_skills.update(normalize_key(skill) for skill in extract_skills(fact_text) if skill)
+    allowed_skills.discard("")
+    return prompt, fact_text, allowed_skills
+
+
+def _draft_is_safe(draft: str, fact_text: str, allowed_skills: set[str]) -> bool:
+    if not draft or len(draft) < 80 or len(draft) > 60000:
+        return False
+    aliases = {
+        "postgres": "postgresql",
+        "postgresql": "postgres",
+        "nodejs": "node.js",
+        "node.js": "nodejs",
+        "c#": "csharp",
+        "c++": "cpp",
+        ".net": "dotnet",
+    }
+
+    def canonical(skill: str) -> str:
+        return aliases.get(skill, skill)
+
+    draft_skills = {canonical(normalize_key(skill)) for skill in extract_skills(draft) if skill}
+    allowed = {canonical(skill) for skill in allowed_skills if skill}
+    if not draft_skills.issubset(allowed):
+        return False
+    draft_emails = {email.lower() for email in EMAIL_RE.findall(draft)}
+    fact_emails = {email.lower() for email in EMAIL_RE.findall(fact_text)}
+    if draft_emails - fact_emails:
+        return False
+    return True
+
+
 def optimize_resume(db: Session, resume_id: int, payload: ResumeOptimizeRequest) -> ResumeOptimizeResponse:
     resume = ResumeRepository(db).get(resume_id)
     if resume is None:
@@ -229,15 +314,62 @@ def optimize_resume(db: Session, resume_id: int, payload: ResumeOptimizeRequest)
         suggestions.append("Add factual quantified achievements where available")
 
     preserved_facts = matched + [normalize_key(exp.title) for exp in (profile.experiences if profile else [])][:5]
+    plan = None
+    ai_available = False
+    ai_changes: list[str] = []
+    prompt, fact_text, allowed_skills = _tailoring_evidence(job, profile, text)
+    try:
+        plan, _ = ai_service.complete_structured(
+            db,
+            AICompleteRequest(
+                prompt=prompt,
+                system=(
+                    "You are CareerOS Resume Tailoring Engine. Use only the provided candidate facts and job evidence. "
+                    "Do not invent employers, dates, metrics, skills, certifications, or achievements. If a job requirement "
+                    "is unsupported by the evidence, list it in missing_information instead of claiming it. Return JSON only."
+                ),
+                json_mode=True,
+                temperature=0.2,
+                timeout_seconds=60,
+            ),
+            ResumeTailoringPlan,
+            analysis_type="resume_tailoring",
+            subject_type="resume",
+            subject_id=resume.id,
+        )
+        ai_available = True
+        ai_changes = list(plan.change_explanations or [])
+        for item in plan.suggested_sections or []:
+            if item not in suggestions:
+                suggestions.append(item)
+        for item in plan.missing_information or []:
+            if item not in missing_information:
+                missing_information.append(item)
+    except Exception:
+        plan = None
+
     draft_version_id = None
+    draft_ai_generated = False
     if payload.create_draft:
-        notes = [
-            f"Target role: {job.title} at {job.company_name}",
-            f"Matched skills evident in resume: {', '.join(matched) or 'none detected'}",
-            "Tailoring notes:",
-            *[f"- {item}" for item in suggestions[:10]],
-        ]
-        draft_content = text.rstrip() + "\n\n## Tailoring Notes\n" + "\n".join(notes) + "\n"
+        draft_content: str | None = None
+        changes_summary_items = suggestions[:8]
+        if plan and plan.draft_resume and _draft_is_safe(plan.draft_resume, fact_text, allowed_skills):
+            draft_content = plan.draft_resume.strip() + "\n"
+            draft_ai_generated = True
+            changes_summary_items = (ai_changes or suggestions)[:8]
+        else:
+            notes = [
+                f"Target role: {job.title} at {job.company_name}",
+                f"Matched skills evident in resume: {', '.join(matched) or 'none detected'}",
+                "Tailoring notes:",
+                *[f"- {item}" for item in suggestions[:10]],
+            ]
+            if plan:
+                notes.append("AI tailoring plan:")
+                notes.extend(f"- {item}" for item in (plan.suggested_sections or [])[:8])
+                if plan.professional_summary:
+                    notes.append(f"Suggested summary: {plan.professional_summary}")
+            draft_content = text.rstrip() + "\n\n## Tailoring Notes\n" + "\n".join(notes) + "\n"
         next_number = (max((v.version_number for v in resume.versions), default=0)) + 1
         version = ResumeVersion(
             resume_id=resume.id,
@@ -246,8 +378,8 @@ def optimize_resume(db: Session, resume_id: int, payload: ResumeOptimizeRequest)
             format=base.format,
             status="draft",
             source_job_id=job.id,
-            changes_summary="; ".join(suggestions[:8]),
-            ai_generated=False,
+            changes_summary="; ".join(changes_summary_items),
+            ai_generated=draft_ai_generated,
             approved=False,
         )
         db.add(version)
@@ -262,6 +394,9 @@ def optimize_resume(db: Session, resume_id: int, payload: ResumeOptimizeRequest)
         missing_information=missing_information,
         preserved_facts=preserved_facts,
         requires_user_approval=True,
+        ai_available=ai_available,
+        ai_changes=ai_changes,
+        draft_ai_generated=draft_ai_generated,
     )
 
 

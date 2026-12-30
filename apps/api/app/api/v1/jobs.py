@@ -10,6 +10,7 @@ from app.schemas.jobs import (
     DiscoverResponse,
     ImportUrlRequest,
     JobDetailOut,
+    JobImportPreviewResponse,
     JobIn,
     JobListResponse,
     JobMatchOut,
@@ -67,6 +68,11 @@ def score_all(db: Session = Depends(get_db)):
 @router.post("/import-url", response_model=JobOut, status_code=201)
 def import_url(payload: ImportUrlRequest, db: Session = Depends(get_db)):
     return JobOut.model_validate(jobs_service.import_url(db, payload))
+
+
+@router.post("/import-url/preview", response_model=JobImportPreviewResponse)
+def preview_import_url(payload: ImportUrlRequest, db: Session = Depends(get_db)):
+    return jobs_service.preview_import_url(db, payload)
 
 
 @router.get("/{job_id}", response_model=JobDetailOut)

@@ -70,6 +70,18 @@ class ResumeOptimizeResponse(BaseModel):
     missing_information: list[str]
     preserved_facts: list[str]
     requires_user_approval: bool = True
+    ai_available: bool = False
+    ai_changes: list[str] = []
+    draft_ai_generated: bool = False
+
+
+class ResumeTailoringPlan(BaseModel):
+    professional_summary: str | None = None
+    emphasized_skills: list[str] = []
+    suggested_sections: list[str] = []
+    draft_resume: str | None = None
+    missing_information: list[str] = []
+    change_explanations: list[str] = []
 
 
 class ResumeVersionCreate(BaseModel):

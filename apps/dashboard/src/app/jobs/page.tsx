@@ -7,6 +7,23 @@ import { Job, JobMatch, Paginated } from "@/types";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorBox, Field, Input, Loading, Select, Textarea } from "@/components/shared/ui";
 
 const STATUSES = ["discovered", "saved", "applied", "assessment", "interview", "offer", "rejected", "withdrawn", "closed", "expired"];
+type ImportPreview = {
+  title?: string | null;
+  company_name?: string | null;
+  location?: string | null;
+  employment_type?: string | null;
+  experience_level?: string | null;
+  salary_min?: number | null;
+  salary_max?: number | null;
+  salary_currency?: string | null;
+  description?: string | null;
+  required_skills?: string[];
+  preferred_skills?: string[];
+  fetched_url?: string;
+  ai_available: boolean;
+  ai_notes?: string[];
+  notes?: string[];
+};
 
 export default function JobsPage() {
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -21,7 +38,9 @@ export default function JobsPage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [form, setForm] = useState({ title: "", company_name: "", location: "", employment_type: "full_time", experience_level: "", description: "", application_url: "", required_skills: "", preferred_skills: "", salary_min: "", salary_max: "" });
-  const [importForm, setImportForm] = useState({ url: "", title: "", company_name: "", location: "", description: "", required_skills: "", preferred_skills: "" });
+  const [importForm, setImportForm] = useState({ url: "", title: "", company_name: "", location: "", employment_type: "", experience_level: "", salary_min: "", salary_max: "", description: "", required_skills: "", preferred_skills: "" });
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [previewing, setPreviewing] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -78,6 +97,48 @@ export default function JobsPage() {
     }
   };
 
+  const previewImport = async () => {
+    if (!importForm.url.trim()) return;
+    setPreviewing(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await api.post<ImportPreview>("/jobs/import-url/preview", {
+        url: importForm.url.trim(),
+        title: importForm.title || null,
+        company_name: importForm.company_name || null,
+        location: importForm.location || null,
+        employment_type: importForm.employment_type || null,
+        experience_level: importForm.experience_level || null,
+        salary_min: importForm.salary_min ? Number(importForm.salary_min) : null,
+        salary_max: importForm.salary_max ? Number(importForm.salary_max) : null,
+        description: importForm.description || null,
+        required_skills: importForm.required_skills.split(",").map((s) => s.trim()).filter(Boolean),
+        preferred_skills: importForm.preferred_skills.split(",").map((s) => s.trim()).filter(Boolean),
+      });
+      setPreview(result);
+      setImportForm({
+        ...importForm,
+        title: result.title ?? importForm.title,
+        company_name: result.company_name ?? importForm.company_name,
+        location: result.location ?? importForm.location,
+        employment_type: result.employment_type ?? importForm.employment_type,
+        experience_level: result.experience_level ?? importForm.experience_level,
+        salary_min: result.salary_min != null ? String(result.salary_min) : importForm.salary_min,
+        salary_max: result.salary_max != null ? String(result.salary_max) : importForm.salary_max,
+        description: result.description ?? importForm.description,
+        required_skills: (result.required_skills ?? []).join(", "),
+        preferred_skills: (result.preferred_skills ?? []).join(", "),
+      });
+      setMessage(result.ai_available ? "AI extraction completed. Review the draft before importing." : "Fetched page metadata; AI extraction unavailable.");
+    } catch (err) {
+      setPreview(null);
+      setError(err instanceof ApiError ? err.message : "Failed to preview job URL");
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
   const submitImport = async (event: FormEvent) => {
     event.preventDefault();
     setSaving(true);
@@ -88,12 +149,17 @@ export default function JobsPage() {
         title: importForm.title || null,
         company_name: importForm.company_name || null,
         location: importForm.location || null,
+        employment_type: importForm.employment_type || null,
+        experience_level: importForm.experience_level || null,
+        salary_min: importForm.salary_min ? Number(importForm.salary_min) : null,
+        salary_max: importForm.salary_max ? Number(importForm.salary_max) : null,
         description: importForm.description || null,
         required_skills: importForm.required_skills.split(",").map((s) => s.trim()).filter(Boolean),
         preferred_skills: importForm.preferred_skills.split(",").map((s) => s.trim()).filter(Boolean),
       });
       setShowImport(false);
-      setImportForm({ url: "", title: "", company_name: "", location: "", description: "", required_skills: "", preferred_skills: "" });
+      setPreview(null);
+      setImportForm({ url: "", title: "", company_name: "", location: "", employment_type: "", experience_level: "", salary_min: "", salary_max: "", description: "", required_skills: "", preferred_skills: "" });
       setMessage("Job imported and matched.");
       await load();
     } catch (err) {
@@ -122,7 +188,7 @@ export default function JobsPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={rescore}>Rescore all</Button>
-          <Button variant="secondary" onClick={() => setShowImport((v) => !v)}>Import URL</Button>
+          <Button variant="secondary" onClick={() => { setShowImport((v) => !v); setPreview(null); }}>Import URL</Button>
           <Button onClick={() => setShowCreate((v) => !v)}>Add job</Button>
         </div>
       </div>
@@ -170,14 +236,38 @@ export default function JobsPage() {
             <Field label="Title override"><Input value={importForm.title} onChange={(e) => setImportForm({ ...importForm, title: e.target.value })} /></Field>
             <Field label="Company override"><Input value={importForm.company_name} onChange={(e) => setImportForm({ ...importForm, company_name: e.target.value })} /></Field>
             <Field label="Location override"><Input value={importForm.location} onChange={(e) => setImportForm({ ...importForm, location: e.target.value })} /></Field>
+            <Field label="Employment type">
+              <Select value={importForm.employment_type} onChange={(e) => setImportForm({ ...importForm, employment_type: e.target.value })}>
+                <option value="">Unknown</option>
+                {["full_time", "part_time", "contract", "internship", "freelance", "temporary"].map((t) => <option key={t} value={t}>{t.replace("_", " ")}</option>)}
+              </Select>
+            </Field>
+            <Field label="Experience level">
+              <Select value={importForm.experience_level} onChange={(e) => setImportForm({ ...importForm, experience_level: e.target.value })}>
+                <option value="">Unknown</option>
+                {["intern", "junior", "mid", "senior", "lead", "executive"].map((l) => <option key={l} value={l}>{l}</option>)}
+              </Select>
+            </Field>
+            <Field label="Salary min"><Input type="number" value={importForm.salary_min} onChange={(e) => setImportForm({ ...importForm, salary_min: e.target.value })} /></Field>
+            <Field label="Salary max"><Input type="number" value={importForm.salary_max} onChange={(e) => setImportForm({ ...importForm, salary_max: e.target.value })} /></Field>
             <Field label="Required skills"><Input value={importForm.required_skills} onChange={(e) => setImportForm({ ...importForm, required_skills: e.target.value })} /></Field>
             <Field label="Preferred skills"><Input value={importForm.preferred_skills} onChange={(e) => setImportForm({ ...importForm, preferred_skills: e.target.value })} /></Field>
             <div className="md:col-span-2"><Field label="Description override"><Textarea rows={4} value={importForm.description} onChange={(e) => setImportForm({ ...importForm, description: e.target.value })} /></Field></div>
             <div className="md:col-span-2 flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={() => setShowImport(false)}>Cancel</Button>
+              <Button type="button" variant="secondary" disabled={previewing || saving || !importForm.url.trim()} onClick={previewImport}>{previewing ? "Previewing…" : "Preview with AI"}</Button>
               <Button type="submit" disabled={saving}>{saving ? "Importing…" : "Import"}</Button>
             </div>
           </form>
+          {preview ? (
+            <div className="border-t border-zinc-100 px-5 py-4 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={preview.ai_available ? "green" : "amber"}>{preview.ai_available ? "AI extraction" : "Metadata only"}</Badge>
+                {preview.fetched_url ? <span className="break-all text-xs text-zinc-500">{preview.fetched_url}</span> : null}
+              </div>
+              {(preview.ai_notes ?? preview.notes ?? []).length ? <ul className="mt-3 list-disc space-y-1 pl-5 text-zinc-600">{(preview.ai_notes ?? preview.notes ?? []).map((note) => <li key={note}>{note}</li>)}</ul> : null}
+            </div>
+          ) : null}
         </Card>
       ) : null}
 

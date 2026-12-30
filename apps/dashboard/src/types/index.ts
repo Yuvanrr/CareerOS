@@ -114,6 +114,8 @@ export interface JobMatch {
   concerns: string[];
   recommendations: string[];
   explanation: string;
+  scoring_version?: string;
+  ai_model?: string | null;
   job?: Job;
 }
 
@@ -222,6 +224,14 @@ export interface AnalyticsOverview {
   recommendations: { id: string; title: string; rationale: string; evidence: Record<string, any>; confidence: number; dismissed?: boolean }[];
 }
 
+export interface AIModel {
+  name: string;
+  size?: number | null;
+  modified_at?: string | null;
+  digest?: string | null;
+  details?: Record<string, any>;
+}
+
 export interface AIStatus {
   provider: string;
   enabled: boolean;
@@ -229,7 +239,11 @@ export interface AIStatus {
   base_url: string;
   default_model: string;
   selected_model?: string | null;
-  models: { name: string }[];
+  embedding_model?: string | null;
+  models: AIModel[];
+  selected_model_installed?: boolean | null;
+  prompt_version?: string;
+  cache_size?: number;
   error?: string | null;
 }
 

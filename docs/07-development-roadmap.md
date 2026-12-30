@@ -7,7 +7,14 @@
 - Career profile, jobs, matching, resumes, applications, companies, analytics, AI status, plugins, and settings APIs.
 - Next.js dashboard with navigation and primary workflows.
 - Docker Compose and environment examples.
-- Backend pytest coverage for core workflows.
+- Backend pytest coverage for core workflows, URL safety, AI availability, and structured JSON extraction.
+
+## Implemented hardening
+
+- URL import now validates scheme, credentials, DNS-resolved addresses, private/reserved ranges, redirect targets, response size, and redirect count.
+- Ollama provider supports model discovery, `/api/show` inspection, embeddings, structured JSON mode, bounded caching, configurable context/output limits, and graceful unavailable states.
+- Resume optimization can use local AI for tailoring plans/drafts while rejecting drafts that introduce unsupported skills or contact emails.
+- Job URL import has an AI-assisted preview endpoint that does not save until the user imports.
 
 ## Next hardening priorities
 

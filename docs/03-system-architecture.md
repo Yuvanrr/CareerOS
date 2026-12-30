@@ -25,4 +25,4 @@ CareerOS is a modular monolith. The Next.js dashboard talks only to the FastAPI 
 - SQLite is the default database; SQLAlchemy keeps PostgreSQL migration possible.
 - Uploaded resumes and exports live under `data/uploads`.
 - Ollama is the default AI provider and is health-checked before inference.
-- External URL import is single-page, user-initiated, scheme-validated, and does not bypass access controls.
+- External URL import is single-page, user-initiated, DNS/IP validated, redirect-checked, size-limited, and does not bypass access controls.

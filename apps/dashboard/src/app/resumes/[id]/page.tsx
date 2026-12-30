@@ -5,11 +5,11 @@ import { useParams } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import { api, ApiError, exportUrl } from "@/lib/api";
 import { Job, Paginated, Resume, ResumeVersion } from "@/types";
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorBox, Field, Loading, ScoreBar, Select, Textarea } from "@/components/shared/ui";
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorBox, Field, Input, Loading, ScoreBar, Select, Textarea } from "@/components/shared/ui";
 
 type ResumeDetail = Resume & { versions: ResumeVersion[] };
 type Analysis = { ats_score: number; completeness_score: number; keyword_score: number; issues: string[]; recommendations: string[]; missing_keywords: string[]; ai_summary?: string | null; ai_available: boolean };
-type OptimizeResult = { draft_version_id?: number | null; suggestions: string[]; missing_information: string[]; requires_user_approval: boolean };
+type OptimizeResult = { draft_version_id?: number | null; suggestions: string[]; missing_information: string[]; requires_user_approval: boolean; ai_available?: boolean; ai_changes?: string[]; draft_ai_generated?: boolean };
 
 export default function ResumeDetailPage() {
   const params = useParams();
@@ -74,7 +74,7 @@ export default function ResumeDetailPage() {
     try {
       const result = await api.post<OptimizeResult>(`/resumes/${resumeId}/optimize`, { job_id: Number(optimizeJobId), base_version_id: selectedVersionId, create_draft: true });
       setOptimizeResult(result);
-      setMessage("Draft tailoring notes created. Review before approving.");
+      setMessage(result.draft_ai_generated ? "AI-generated draft created. Review carefully before approving." : "Draft tailoring notes created. Review before approving.");
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Optimization failed");
@@ -88,7 +88,7 @@ export default function ResumeDetailPage() {
     setBusy("save");
     setError(null);
     try {
-      await api.post(`/resumes/${resumeId}/versions`, { content: draftContent, format: selectedVersion?.format ?? "markdown", changes_summary: changesSummary || undefined, source_job_id: optimizeResult?.draft_version_id ? undefined : undefined, approve: approveDraft });
+      await api.post(`/resumes/${resumeId}/versions`, { content: draftContent, format: selectedVersion?.format ?? "markdown", changes_summary: changesSummary || undefined, source_job_id: optimizeJobId ? Number(optimizeJobId) : (selectedVersion?.source_job_id ?? null), approve: approveDraft });
       setMessage(approveDraft ? "Version saved and approved." : "Draft version saved.");
       setChangesSummary("");
       setApproveDraft(false);
@@ -197,7 +197,12 @@ export default function ResumeDetailPage() {
             </form>
             {optimizeResult ? (
               <div className="space-y-3 border-t border-zinc-100 px-5 py-5 text-sm">
-                <p className="text-zinc-600">User approval required before finalizing.</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-zinc-600">User approval required before finalizing.</p>
+                  <Badge tone={optimizeResult.ai_available ? "green" : "amber"}>{optimizeResult.ai_available ? "AI available" : "AI unavailable"}</Badge>
+                  {optimizeResult.draft_ai_generated ? <Badge tone="purple">AI draft</Badge> : null}
+                </div>
+                {optimizeResult.ai_changes?.length ? <div><h3 className="font-medium text-zinc-900">AI changes</h3><ul className="mt-2 list-disc space-y-1 pl-5 text-zinc-600">{optimizeResult.ai_changes.map((change) => <li key={change}>{change}</li>)}</ul></div> : null}
                 {optimizeResult.suggestions.length ? <div><h3 className="font-medium text-zinc-900">Suggestions</h3><ul className="mt-2 list-disc space-y-1 pl-5 text-zinc-600">{optimizeResult.suggestions.map((s) => <li key={s}>{s}</li>)}</ul></div> : null}
                 {optimizeResult.missing_information.length ? <div><h3 className="font-medium text-zinc-900">Missing information</h3><ul className="mt-2 list-disc space-y-1 pl-5 text-zinc-600">{optimizeResult.missing_information.map((m) => <li key={m}>{m}</li>)}</ul></div> : null}
               </div>

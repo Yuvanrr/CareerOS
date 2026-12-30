@@ -20,6 +20,7 @@ Interactive docs: `/docs` when the API is running.
 - `GET /jobs/matches` — paginated match scores.
 - `POST /jobs/discover` — search local jobs and optionally import URLs.
 - `POST /jobs/import-url` — import one public posting URL.
+- `POST /jobs/import-url/preview` — fetch a posting and return an AI-assisted draft for review without saving.
 - `POST /jobs/score-all` — rescore all jobs.
 
 ## Resumes
@@ -29,7 +30,7 @@ Interactive docs: `/docs` when the API is running.
 - `POST /resumes/{id}/versions` — save a new editable version.
 - `POST /resumes/versions/{id}/approve` — approve a draft.
 - `POST /resumes/{id}/analyze` — ATS/completeness/keyword analysis.
-- `POST /resumes/{id}/optimize` — create a job-specific draft with suggestions.
+- `POST /resumes/{id}/optimize` — create a job-specific draft with suggestions, optional AI plan, and factual guardrails.
 - `GET /resumes/{id}/export?format=pdf|docx|txt` — export a version.
 
 ## Applications

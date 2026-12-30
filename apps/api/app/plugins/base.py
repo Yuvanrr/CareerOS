@@ -40,11 +40,11 @@ class JobSourcePlugin(Plugin):
 
 class AIProviderPlugin(Plugin):
     @abstractmethod
-    def complete(self, prompt: str, *, system: str | None = None, model: str | None = None, json_mode: bool = False, temperature: float = 0.2, timeout_seconds: int | None = None) -> str:
+    def complete(self, prompt: str, *, system: str | None = None, model: str | None = None, json_mode: bool = False, temperature: float = 0.2, timeout_seconds: int | None = None, config: dict[str, Any] | None = None) -> str:
         raise NotImplementedError
 
     @abstractmethod
-    def list_models(self) -> list[dict[str, Any]]:
+    def list_models(self, config: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         raise NotImplementedError
 
 

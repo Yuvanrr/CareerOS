@@ -155,7 +155,40 @@ class ImportUrlRequest(BaseModel):
     title: str | None = None
     company_name: str | None = None
     location: str | None = None
+    employment_type: str | None = None
+    experience_level: str | None = None
+    salary_min: float | None = None
+    salary_max: float | None = None
+    salary_currency: str | None = None
     description: str | None = None
+    responsibilities: list[str] = Field(default_factory=list)
+    qualifications: list[str] = Field(default_factory=list)
     required_skills: list[str] = Field(default_factory=list)
     preferred_skills: list[str] = Field(default_factory=list)
     source_posting_id: str | None = None
+
+
+class ImportedJobDraft(BaseModel):
+    title: str | None = None
+    company_name: str | None = None
+    location: str | None = None
+    employment_type: str | None = None
+    experience_level: str | None = None
+    salary_min: float | None = None
+    salary_max: float | None = None
+    salary_currency: str | None = None
+    description: str | None = None
+    responsibilities: list[str] = Field(default_factory=list)
+    qualifications: list[str] = Field(default_factory=list)
+    required_skills: list[str] = Field(default_factory=list)
+    preferred_skills: list[str] = Field(default_factory=list)
+    application_url: str | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class JobImportPreviewResponse(ImportedJobDraft):
+    source_url: str
+    fetched_url: str
+    content_type: str | None = None
+    ai_available: bool = False
+    ai_notes: list[str] = Field(default_factory=list)
