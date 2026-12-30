@@ -216,3 +216,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# CareerOS local data
+/data/careeros.db
+/data/uploads/
+/apps/api/.test-data/
+
+# Keep the frontend API client directory tracked
+!apps/dashboard/src/lib/

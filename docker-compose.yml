@@ -1,0 +1,34 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      CAREEROS_ENVIRONMENT: development
+      CAREEROS_DATA_DIR: /data
+      CAREEROS_UPLOAD_DIR: /data/uploads
+      CAREEROS_OLLAMA_BASE_URL: http://host.docker.internal:11434
+      CAREEROS_OLLAMA_ENABLED: "true"
+      CAREEROS_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+    volumes:
+      - careeros-data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: apps/dashboard/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://127.0.0.1:8000/api/v1
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+    environment:
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:8000/api/v1
+
+volumes:
+  careeros-data:

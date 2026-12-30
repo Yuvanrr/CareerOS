@@ -6,7 +6,7 @@ CareerOS empowers software engineers and students to maximize interview opportun
 
 ## Status
 
-🚧 Phase 0 - Product Definition
+Phase 1+ foundation implemented — local API, dashboard, persistence, matching, resumes, applications, companies, analytics, plugins, and tests are present.
 
 ## Vision
 

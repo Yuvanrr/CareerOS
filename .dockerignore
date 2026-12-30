@@ -1,0 +1,14 @@
+.git
+.github
+node_modules
+**/node_modules
+**/.next
+**/dist
+**/build
+**/__pycache__
+**/.venv
+**/.pytest_cache
+**/.test-data
+data/uploads
+data/careeros.db
+.env
